@@ -64,7 +64,9 @@ export function compare(checks, asked = {}, now = Date.now()) {
   let compared = !asked.payTo && !asked.amount;
   if (seen && seen.well_formed) {
     if (seen.pay_to_changes >= 3) reasons.push('pay_to_changes_often');
-    if (seen.pay_to_changes > 0 && now - Date.parse(seen.pay_to_unchanged_since) < WEEK) reasons.push('pay_to_new');
+    // (An address that was away for some hours and came back is not new: the registry says so with `pay_to_new_since: null`.)
+    const since = seen.pay_to_new_since !== undefined ? seen.pay_to_new_since : seen.pay_to_changes > 0 ? seen.pay_to_unchanged_since : null;
+    if (since && now - Date.parse(since) < WEEK) reasons.push('pay_to_new');
     if ((asked.network && !same(asked.network, seen.network)) || (asked.asset && !same(asked.asset, seen.asset))) reasons.push('other_payment_option');
     else {
       if (asked.payTo && !same(asked.payTo, seen.pay_to)) reasons.push('pay_to_differs');
