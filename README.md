@@ -23,15 +23,29 @@ else await askThePerson(seen.result, seen.reasons, seen.page);
 | `result` | Meaning |
 | --- | --- |
 | `matches` | It answered our latest check, and what it asks for now is what we saw then |
-| `differs` | It asks for something else, or its pay-to address changed in the last 7 days |
+| `differs` | It asks for something else, or its pay-to address changed in the last 7 days, or is not the main one of several |
 | `problem` | At our latest check it did not answer, or not the way such a service does |
 | `unknown` | Nothing to compare with, or we could not be reached |
 
-`reasons` holds short codes, and `REASONS` explains each. `record` is what we have on record, and `page` is the same as a page for a person.
+`reasons` holds short codes, and `REASONS` explains each. `verdict` is what we make of our record alone: `go`, `careful`, `hold` or `no_record`, with the reason in a line. It was not told what you are asked to pay, so it stands beside `result` and not in its place. `record` is what we have on record, and `page` is the same as a page for a person.
 
-It never throws, it never pays, and it answers within four seconds. When we cannot be reached, it says `unknown` with the reason `registry_not_reached`, and your own rules decide.
+It never throws, it never pays, and it answers within four seconds (twelve with `now`, below). When we cannot be reached, it says `unknown` with the reason `registry_not_reached`, and your own rules decide.
 
 **What you hand over** is the entry of `accepts` that you would pay, as it stands in the 402 answer. Amounts are whole numbers in the smallest unit of the token: `'3000'`, not `'0.003'` (version 1 calls the amount `maxAmountRequired`; that works too). What you leave out is not compared, and nothing `matches` without `payTo`.
+
+## As it is this moment
+
+The answer comes from our latest check, as a rule not older than a day. To have the service looked at now:
+
+```js
+const seen = await checkBeforePaying(serviceUrl, option, { now: true });
+```
+
+We send it one small request without a payment, and compare with what comes back. `looked_at` says when that was, or is `null` when there was no look: one service is looked at only so often, and then the latest check speaks.
+
+## Before every payment of an x402 client
+
+The client of the x402 project (`@x402/core`) has a hook that runs before a payment is created. An example that uses this file: https://provenbazaar.com/integrate#hook
 
 ## What is sent
 
@@ -68,7 +82,7 @@ The public key is in the file, and at https://provenbazaar.com/.well-known/jwks.
 
 - `matches` does not mean that a service is honest or that it delivers. We never buy.
 - `differs` can be ordinary: a new wallet, a new processor, or a seller who uses a new address for each payment. Show it to the person, and do not call it a fraud.
-- We check a service about once a day, from one network. It can work for others and not answer us, and it can have changed since.
+- We check a service one to 24 times a day, from one network. It can work for others and not answer us, and it can have changed since.
 - There is no promise that our service is always there. Build so that a payment does not depend on us.
 
 ## Licence

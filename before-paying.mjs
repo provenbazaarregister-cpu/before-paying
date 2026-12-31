@@ -12,17 +12,23 @@
 // give it, with everything after a "?": if there is a key or something private in it, cut that off first. No key, no dependency.
 // Runs in Node 18 or later, in browsers, and in edge runtimes.
 //
-// -> { result, reasons, record, page, ticket }
+// -> { result, reasons, verdict, record, page, ticket }
 //   result   'matches'   it answered the latest check, and what it asks for now is what was seen then
-//            'differs'   it asks for something else than at the latest check, or the pay-to address is new (the last 7 days)
+//            'differs'   it asks for something else than at the latest check, or the pay-to address is new (the last 7 days) or not its main one
 //            'problem'   at the latest check it did not answer, or not the way such a service does
 //            'unknown'   nothing to compare with: not on record, not checked lately, or the registry could not be reached
 //   reasons  short codes, the same words for the same thing: see REASONS
+//   verdict  what the registry makes of its record alone, { answer: 'go', 'careful', 'hold' or 'no_record', because, reasons }, or null. It knows
+//            more than the reasons here (such as a service that often misses its checks), and not what you are asked to pay: that stays with you
 //   record   what the registry has on record for this address, or null
 //   page     the record as a page for a person, or null
 //   ticket   for reportOutcome() below, or null
 //
-// It answers within four seconds (option `timeout`, in milliseconds), whatever happens.
+// The record is that of the latest check, as a rule not older than a day. With the option `now` the registry looks at the service at this moment (one
+// small request without a payment) and the comparison is with what comes back: checkBeforePaying(url, option, { now: true }). `looked_at` in the
+// result says when that was, or null when there was no look: a service is looked at only so often.
+//
+// It answers within four seconds, or twelve with `now` (option `timeout`, in milliseconds), whatever happens.
 // If we are down, that is `unknown` with the reason `registry_not_reached`: let your own rules decide then, and do not stop a payment because of us.
 //
 // It never throws, it never pays, and it decides nothing: what to do with the answer is up to you. "matches" does not mean that a service is
@@ -47,6 +53,7 @@ export const REASONS = {
   unexpected_answer: 'It answered the latest check, but not the way such a service does.',
   payment_request_problem: 'Its payment request was not well-formed at the latest check.',
   pay_to_differs: 'It asks for payment to another address than at the latest check.',
+  pay_to_also_seen: 'Its payment request names more than one address, and this one is not the main one.',
   pay_to_not_compared: 'You gave no payTo, so the address that would be paid was not compared.',
   amount_higher: 'It asks for more than at the latest check.',
   amount_not_compared: 'The amount could not be compared: it has to be a whole number, in the smallest unit of the token.',
@@ -57,7 +64,7 @@ export const REASONS = {
 
 const WEEK = 7 * 86400000;
 const PROBLEM = ['not_answering', 'unexpected_answer', 'payment_request_problem'];
-const DIFFERS = ['pay_to_differs', 'amount_higher', 'pay_to_new'];
+const DIFFERS = ['pay_to_differs', 'pay_to_also_seen', 'amount_higher', 'pay_to_new'];
 // Addresses that begin with 0x are the same in capital and small letters; all others are compared as they are.
 const same = (a, b) => String(a) === String(b) || (/^0x/i.test(String(a)) && String(a).toLowerCase() === String(b).toLowerCase());
 const whole = (value) => (/^\d{1,78}$/.test(String(value)) ? BigInt(value) : null);
@@ -93,7 +100,9 @@ export function compare(checks, given = {}, now = Date.now()) {
     if (since && now - Date.parse(since) < WEEK) reasons.push('pay_to_new');
     if ((asked.network && !same(networkOf(asked.network), seen.network)) || (asked.asset && !same(asked.asset, seen.asset))) reasons.push('other_payment_option');
     else {
+      const beside = (seen.other_pay_to || []).some((other) => other.network === seen.network && same(other.pay_to, asked.payTo));
       if (asks && !asked.payTo) reasons.push('pay_to_not_compared');
+      else if (asks && beside) reasons.push('pay_to_also_seen');
       else if (asks && !same(asked.payTo, seen.pay_to)) reasons.push('pay_to_differs');
       const [is, was] = [whole(amount), whole(seen.amount)];
       if (amounts.length && (is === null || was === null)) reasons.push('amount_not_compared');
@@ -129,24 +138,30 @@ export async function readPassport(passport, address, { registry = REGISTRY, key
   }
 }
 
-export async function checkBeforePaying(address, asked = {}, { registry = REGISTRY, keys = KEYS, timeout = 4000, fetch: ask = globalThis.fetch } = {}) {
+export async function checkBeforePaying(address, asked = {}, { registry = REGISTRY, keys = KEYS, now = false, timeout = now ? 12000 : 4000, fetch: ask = globalThis.fetch } = {}) {
   try {
     const url = String(address).split('#')[0];
-    const carried = asked && asked.passport ? await readPassport(asked.passport, url, { registry, keys }) : null;
-    if (carried) return { ...compare(carried.checks, asked), record: carried, page: carried.page, ticket: null };
+    // (A passport is of today; whoever wants to know how the service is at this moment asks.)
+    const carried = !now && asked && asked.passport ? await readPassport(asked.passport, url, { registry, keys }) : null;
+    if (carried) return { ...compare(carried.checks, asked), verdict: null, record: carried, page: carried.page, ticket: null };
     // (An address with values in it, ?city=Paris, is found by what stands before them.)
-    const res = await ask(`${registry}/v1/check?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(timeout), headers: { accept: 'application/json' } });
+    const res = await ask(`${registry}/v1/check?url=${encodeURIComponent(url)}${now ? '&now=1' : ''}`, { signal: AbortSignal.timeout(timeout), headers: { accept: 'application/json' } });
     if (!res.ok && res.status !== 400) throw new Error(String(res.status));
     const found = res.ok ? await res.json() : { match: 'none' };
-    if (found.match !== 'endpoint') return { result: 'unknown', reasons: ['not_on_record'], record: null, page: null, ticket: null };
+    if (found.match !== 'endpoint') return { result: 'unknown', reasons: ['not_on_record'], verdict: found.verdict || null, record: null, page: null, ticket: null };
     // The record that was checked last. (One address can be listed twice, as an MCP server and as a service that is paid per call: then the
     // one that asks to be paid.)
     const at = (listing) => Date.parse(listing.checks && listing.checks.last_checked) || 0;
     const all = [...found.listings].sort((a, b) => at(b) - at(a));
     const record = all.find((listing) => listing.checks.payment_request && typeof listing.checks.payment_request.well_formed === 'boolean') || all[0];
-    return { ...compare(record.checks, asked), record, page: `${registry}/listing/${record.id}`, ticket: found.ticket || null };
+    // (Of two listings one was looked at. If that was the other one, the latest check of this one stands: two records are never mixed.
+    // The verdict is about one of them, and it is not said about which: so it is handed on when there is one.)
+    const verdict = (all.length === 1 && found.verdict) || null;
+    const look = found.now && found.now.checks && (all.length === 1 || (found.service && found.service.id === record.id)) ? found.now : null;
+    const seen = look ? { ...record, checks: look.checks } : record;
+    return { ...compare(seen.checks, asked), verdict, record: seen, page: `${registry}/listing/${record.id}`, ticket: found.ticket || null, ...(now ? { looked_at: look ? look.looked_at : null } : {}) };
   } catch {
-    return { result: 'unknown', reasons: ['registry_not_reached'], record: null, page: null, ticket: null };
+    return { result: 'unknown', reasons: ['registry_not_reached'], verdict: null, record: null, page: null, ticket: null };
   }
 }
 
