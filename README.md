@@ -29,13 +29,40 @@ else await askThePerson(seen.result, seen.reasons, seen.page);
 
 `reasons` holds short codes, and `REASONS` explains each. `record` is what we have on record, and `page` is the same as a page for a person.
 
-It never throws, it never pays, and it answers within four seconds.
+It never throws, it never pays, and it answers within four seconds. When we cannot be reached, it says `unknown` with the reason `registry_not_reached`, and your own rules decide.
 
-**Amounts** are whole numbers in the smallest unit of the token, as they stand in the 402 answer: `'3000'`, not `'0.003'`. What you leave out is not compared.
+**What you hand over** is the entry of `accepts` that you would pay, as it stands in the 402 answer. Amounts are whole numbers in the smallest unit of the token: `'3000'`, not `'0.003'` (version 1 calls the amount `maxAmountRequired`; that works too). What you leave out is not compared, and nothing `matches` without `payTo`.
 
 ## What is sent
 
-One request to https://provenbazaar.com, or two, with the address of the service and nothing else about you or the payment. The address is sent as you give it, with everything after a `?`. If there is a key or something private in it, cut that off first.
+One request to https://provenbazaar.com, with the address of the service and nothing else about you or the payment. The address is sent as you give it, with everything after a `?`. If there is a key or something private in it, cut that off first.
+
+With a good passport (below) nothing is sent. `reportOutcome` sends the ticket and your word.
+
+## How it went, if you like
+
+`seen.ticket` can be sent back once, within seven days, with one word:
+
+```js
+await reportOutcome(seen.ticket, 'delivered'); // or 'failed', 'wrong', 'not_used'
+```
+
+It shows us how often our record was right. We count the word, not who sent it. It moves no place in our search, and we do not show reports about a single service: anybody can make one up.
+
+## A passport in the 402 answer
+
+A service can carry what we measured of it, signed and dated, in the header `Proven-Bazaar-Passport` of its answer 402. Hand it over, and while it is good nobody has to be asked:
+
+```js
+const seen = await checkBeforePaying(serviceUrl, {
+  payTo: option.payTo, network: option.network, asset: option.asset, amount: option.amount,
+  passport: answer402.headers.get('Proven-Bazaar-Passport'),
+});
+```
+
+It counts only when we signed it, when it is not over (a day at most), and when it is for the address you called. If not, we are asked as usual. It says what our checks measured. It is no endorsement, it is free for every listing that answered its latest check as it should, and it moves no place.
+
+The public key is in the file, and at https://provenbazaar.com/.well-known/jwks.json. You run a service and want to carry one: [how](https://provenbazaar.com/integrate#passport).
 
 ## What an answer does not say
 
