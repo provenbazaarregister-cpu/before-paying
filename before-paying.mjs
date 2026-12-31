@@ -10,10 +10,10 @@
 // it is not compared, and nothing "matches" without `payTo`.
 // One request to the registry below, with the address of the service and nothing else about you or the payment. The address is sent as you
 // give it, with everything after a "?": if there is a key or something private in it, cut that off first. No key, no dependency.
-// Runs in Node 18 or later, in browsers, and in edge runtimes.
+// Runs in Node 18 or later, in browsers, and in edge runtimes. (A passport is read from Node 20 on. In an older one the registry is asked in its place.)
 //
 // -> { result, reasons, verdict, record, page, ticket }
-//   result   'matches'   it answered the latest check, and what it asks for now is what was seen then
+//   result   'matches'   it answered the latest check, and what it asks for now is what was seen then, or less
 //            'differs'   it asks for something else than at the latest check, or the pay-to address is new (the last 7 days) or not its main one
 //            'problem'   at the latest check it did not answer, or not the way such a service does
 //            'unknown'   nothing to compare with: not on record, not checked lately, or the registry could not be reached
